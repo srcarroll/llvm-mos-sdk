@@ -5,7 +5,42 @@ from mlir.dialects import arith, scf, llvm
 
 import numpy as np
 
-__all__ = ["InfiniteLoopOp", "create_index", "global_array"]
+__all__ = ["IfOp", "InfiniteLoopOp", "create_index", "global_array"]
+
+
+class _Block:
+    def __init__(self, block: ir.Block):
+        self.block = block
+        self.ip = ir.InsertionPoint(block)
+
+    def __enter__(self):
+        self.ip.__enter__()
+        return self.block
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        scf.yield_([])
+        return self.ip.__exit__(exc_type, exc_value, traceback)
+
+
+class IfOp:
+    """Class for creating an `scf.if` op.
+
+    The condition for the if is set during instantiation of the class.
+    This can be set with a literal integer or a `Value` of `bool` type.
+
+    The context manager for this class is used to populate the body
+    of the then block.  Entering the context yeilds an `scf.IfOp`
+    object.
+
+    Example:
+        with IfOp(cond) as if_op:
+            tdu_load_subview(a, [iv], vrf(0))
+    """
+
+    def __init__(self, cond: ir.Value):
+        self.if_op = scf.IfOp(cond, has_else=True)
+        self.then_block = _Block(self.if_op.then_block)
+        self.else_block = _Block(self.if_op.else_block)
 
 
 class InfiniteLoopOp:
@@ -52,6 +87,7 @@ class InfiniteLoopOp:
         scf.yield_([next_val])
         return self.ip.__exit__(exc_type, exc_value, traceback)
 
+
 def create_index(index: int) -> ir.Value:
     return arith.ConstantOp.create_index(index)
 
@@ -83,5 +119,5 @@ def global_array(
         linkage=ir.Attribute.parse("#llvm.linkage<internal>"),
         value=value,
         alignment=1,
-        constant=True,
+        constant=constant,
     )
