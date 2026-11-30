@@ -1,6 +1,8 @@
 from .apu import _apu as apu
+from .pad import _pad as pad
 from .ppu import _ppu as ppu
 from .common import *
+
 __all__ = {
     "IfOp",
     "InfiniteLoop",
@@ -8,5 +10,6 @@ __all__ = {
     "create_index",
     "global_array",
     "apu",
+    "pad",
     "ppu",
 }
