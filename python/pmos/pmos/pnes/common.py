@@ -1,11 +1,12 @@
-from typing import Sequence
+from dataclasses import dataclass, field, fields
+from typing import dataclass_transform, Sequence
 
 from mlir import ir
 from mlir.dialects import arith, scf, llvm
 
 import numpy as np
 
-__all__ = ["IfOp", "InfiniteLoopOp", "create_index", "global_array"]
+__all__ = ["IfOp", "InfiniteLoopOp", "BasicStructClass", "create_index", "global_array"]
 
 
 class _Block:
@@ -86,6 +87,108 @@ class InfiniteLoopOp:
         next_val = arith.addi(self.while_op.iteration, one)
         scf.yield_([next_val])
         return self.ip.__exit__(exc_type, exc_value, traceback)
+
+
+@dataclass(init=False)
+@dataclass_transform(field_specifiers=(field,))
+class BasicStructClass:
+    """Base class for generating IR for `StructType` structures.
+
+    This base class contains the required field `name` and all child
+    clases must specify the actual desired struct fields.
+    All fields of the struct must be scalar `int` or `float` (NYI).
+
+    Child classes must be insantiated in the global scope.
+    The class constructor automatically generates IR for defining
+    the struct as an `llvm.global` op and populating the initializer region.
+
+    A getter and setter are automatically generated for every field
+    member specified in the child class.
+
+    The getter emits IR for extracting the element's value from the struct:
+        ptr = addressof @name
+        element_ptr = getelementptr ptr, position
+        return load element_ptr element_ptr
+
+    The setter emits IR for inserting a value into an element of the struct:
+        ptr = addressof @name
+        element_ptr = getelementptr ptr, position
+        store element_ptr value, element_ptr
+
+    Example:
+        ```python
+            class ExampleStruct(pnes.StructClass):
+                x: int
+                y: int
+
+            example = ExampleStruct(1, 3, "some_example")
+
+            // get the SSA value for x
+            x = example.x
+
+            // set y with some SSA value
+            example.y = arith.constant(ir.IntegerType.get_signless(8), 1)
+        ```
+    """
+
+    name: str = field(kw_only=True)
+
+    _pos_fields: dict[str, int] = field(default_factory=dict, init=False, repr=False)
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        dataclass(cls, init=False)
+        pos_names = [f.name for f in fields(cls) if f.init and not f.kw_only]
+        cls._pos_fields = {name: idx for idx, name in enumerate(pos_names)}
+
+    def __init__(self, *args, name):
+        self.name = name
+        i8 = ir.IntegerType.get_signless(8)
+        struct_type = llvm.StructType.get_identified(f"{self.__class__.__name__}")
+        struct_type.set_body([i8, i8, i8, i8], packed=False)
+        global_op = llvm.mlir_global(
+            struct_type,
+            name,
+            ir.Attribute.parse("#llvm.linkage<internal>"),
+            alignment=1,
+        )
+        init_block = global_op.regions[0].blocks.append()
+        with ir.InsertionPoint(init_block):
+            agg = llvm.mlir_undef(struct_type)
+            for field_name, arg in zip(self._pos_fields, args):
+                agg = llvm.insertvalue(
+                    agg,
+                    llvm.mlir_constant(ir.IntegerAttr.get(i8, arg)),
+                    [self._pos_fields[field_name]],
+                )
+            llvm.return_(arg=agg)
+
+    def _gep(self, pos: int):
+        pointer = llvm.mlir_addressof(ir.Type.parse("!llvm.ptr"), self.name)
+        return llvm.getelementptr(
+            ir.Type.parse("!llvm.ptr"),
+            pointer,
+            [],
+            [pos],
+            ir.IntegerType.get_signless(8),
+            llvm.GEPNoWrapFlags.inbounds | llvm.GEPNoWrapFlags.nuw,
+        )
+
+    def __getattr__(self, name):
+        pos = self._pos_fields.get(name)
+        if pos is not None:
+            return llvm.load(
+                ir.IntegerType.get_signless(8), self._gep(pos), alignment=1
+            )
+        else:
+            return super().__getattribute__(name)
+
+    def __setattr__(self, name, value):
+        pos = self._pos_fields.get(name)
+        if pos is not None:
+            llvm.store(value, self._gep(pos), alignment=1)
+        else:
+            super().__setattr__(name, value)
 
 
 def create_index(index: int) -> ir.Value:

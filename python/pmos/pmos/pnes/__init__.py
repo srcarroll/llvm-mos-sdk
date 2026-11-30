@@ -4,6 +4,7 @@ from .common import *
 __all__ = {
     "IfOp",
     "InfiniteLoop",
+    "BasicStructClass",
     "create_index",
     "global_array",
     "apu",
