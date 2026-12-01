@@ -1,6 +1,7 @@
-from pmos import pnes
+from pmos import pnes, PMOSFunc
 
 
+@PMOSFunc
 def main():
     pnes.ppu.ppu_off()
 
@@ -29,4 +30,4 @@ def main():
     with pnes.InfiniteLoopOp() as loop:
         pass
 
-    return pnes.create_index(0) 
+    return pnes.create_index(0)

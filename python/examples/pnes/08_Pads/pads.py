@@ -1,4 +1,4 @@
-from pmos import pnes
+from pmos import pnes, PMOSFunc
 
 yellow_sprite = pnes.ppu.global_meta_sprite(
     "yellow_sprite",
@@ -35,6 +35,7 @@ box_guy_1 = BoxGuy(20, 20, 15, 15, name="box_guy_1")
 box_guy_2 = BoxGuy(70, 20, 15, 15, name="box_guy_2")
 
 
+@PMOSFunc
 def movement():
     pad0 = pnes.pad.read(0)
     pad1 = pnes.pad.read(1)
@@ -84,6 +85,7 @@ def movement():
             pass
 
 
+@PMOSFunc
 def draw_sprites():
     pnes.ppu.oam_clear()
     pnes.ppu.set_meta_sprite_at(
@@ -94,6 +96,7 @@ def draw_sprites():
     )
 
 
+@PMOSFunc
 def main():
     pnes.ppu.ppu_off()
 

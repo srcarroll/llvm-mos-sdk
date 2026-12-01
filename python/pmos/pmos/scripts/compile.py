@@ -4,8 +4,6 @@ from pathlib import Path
 import sys
 
 from mlir import ir as _ir
-from mlir.dialects import func
-
 
 """
 This script compiles a pmos program to MLIR.
@@ -20,6 +18,7 @@ The first section of code should be all the globals and the
 second section contains the main function defining the program.
 
 """
+
 
 def main(file_path: Path, output_path: Path):
     with _ir.Context() as ctx, _ir.Location.unknown():
@@ -38,11 +37,10 @@ def main(file_path: Path, output_path: Path):
             sys.modules["module.name"] = program_module
             spec.loader.exec_module(program_module)
 
-            func.FuncOp.from_py_func()(program_module.main)
-
         module.operation.verify()
         with open(output_path, "w", encoding="utf-8") as file:
             file.write(str(module))
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
