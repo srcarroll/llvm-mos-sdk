@@ -6,7 +6,18 @@ from mlir.dialects import arith, scf, llvm
 
 import numpy as np
 
-__all__ = ["IfOp", "InfiniteLoopOp", "BasicStructClass", "create_index", "global_array"]
+__all__ = [
+    "IfOp",
+    "InfiniteLoopOp",
+    "BasicStructClass",
+    "create_index",
+    "create_int",
+    "global_array",
+    "add",
+    "div",
+    "mult",
+    "sub",
+]
 
 
 class _Block:
@@ -191,6 +202,10 @@ class BasicStructClass:
             super().__setattr__(name, value)
 
 
+def create_int(val: int, width: int) -> ir.Value:
+    return arith.constant(ir.IntegerType.get_signless(width), val)
+
+
 def create_index(index: int) -> ir.Value:
     return arith.ConstantOp.create_index(index)
 
@@ -224,3 +239,28 @@ def global_array(
         alignment=1,
         constant=constant,
     )
+
+
+##===----------------------------------------------------------------------===##
+## Arithmetic operations
+##===----------------------------------------------------------------------===##
+
+
+def add(a: int | ir.Value, b: int | ir.Value):
+    """Add two numbers"""
+    return arith.addi(a, b)
+
+
+def div(a: int | ir.Value, b: int | ir.Value):
+    """Divide two numbers"""
+    return arith.divui(a, b)
+
+
+def mult(a: int | ir.Value, b: int | ir.Value):
+    """Multiply two numbers"""
+    return arith.muli(a, b)
+
+
+def sub(a: int | ir.Value, b: int | ir.Value):
+    """Subtract two numbers"""
+    return arith.subi(a, b)
