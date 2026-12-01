@@ -51,22 +51,27 @@ def meta_sprite_type(num_rows: int, num_cols: int) -> ir.Type:
     return ir.Type.parse(f"!anes.meta_sprite_handle<{num_rows}, {num_cols}>")
 
 
-def meta_sprite_attr(sprite_data: Sequence[Sequence[SpriteData]]) -> ir.Attribute:
+def meta_sprite_attr(sprite_data: Sequence[Sequence[SpriteData | None]]) -> ir.Attribute:
     """Create `MetaSprite` attribute from a 2D array of `SpriteData`.
 
     Args:
         `sprite_data` (`Sequence[Sequence[SpriteData]]`): A 2D array of `SpriteData` values.
             Expected to be rectangular; every inner sequence is of same length.
+            An element of value `None` means no tile in that corresponding position.
 
     """
     num_rows = len(sprite_data)
     num_cols = len(sprite_data[0])
     data_array = [
-        f"#anes.sprite_data<{{tile={item.tile}, \
+        (
+            "#anes.sprite_data<{}>"
+            if item is None
+            else f"#anes.sprite_data<{{tile={item.tile}, \
         palette_id={item.palette_id}, \
         behind={str(item.behind).lower()}, \
         flip_hz={str(item.flip_hz).lower()}, \
         flip_vr={str(item.flip_vr).lower()}}}>"
+        )
         for sublist in sprite_data
         for item in sublist
     ]
@@ -146,14 +151,15 @@ def fill_tiles_from_rle(
 
 
 def global_meta_sprite(
-    name: str, sprite_data: Sequence[Sequence[SpriteData]]
+    name: str, sprite_data: Sequence[Sequence[SpriteData | None]]
 ) -> anes.GlobalMetaSpriteOp:
     """Create a global meta-sprite.
 
     Args:
         `name` (`str`): The symbol name of the global.
-        `sprite_data` (`Sequence[Sequence[SpriteData]]`): The 2D array of `SpriteData`
-            defining the metasprite.
+        `sprite_data` (`Sequence[Sequence[SpriteData | None]]`): The 2D array of `SpriteData`
+            defining the metasprite. An element of value `None` means no tile in that
+            corresponding position.
 
     Returns:
        `GlobalMetaSpriteOp` op.
