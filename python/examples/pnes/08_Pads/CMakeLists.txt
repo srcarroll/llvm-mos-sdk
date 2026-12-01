@@ -8,4 +8,4 @@ project(08_pads LANGUAGES C ASM)
 set(CMAKE_EXECUTABLE_SUFFIX .nes)
 
 include("${CMAKE_CURRENT_LIST_DIR}/../../../../cmake/pmos-toolchain.cmake")
-compile_mlir(pads)
+compile_pmos(pads)

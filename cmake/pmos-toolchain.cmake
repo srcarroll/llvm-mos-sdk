@@ -17,7 +17,7 @@ endif()
 file(TO_CMAKE_PATH "${PKG_DIR}" PKG_DIR)
 message(STATUS "Using pmos package directory: ${PKG_DIR}")
 
-function(compile_mlir name)
+function(compile_pmos name)
     add_custom_command(
         OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${name}.mlir"
         COMMAND ${Python3_EXECUTABLE} "${PKG_DIR}/scripts/compile.py"

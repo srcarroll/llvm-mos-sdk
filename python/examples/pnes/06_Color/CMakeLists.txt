@@ -8,4 +8,4 @@ project(06_color LANGUAGES C ASM)
 set(CMAKE_EXECUTABLE_SUFFIX .nes)
 
 include("${CMAKE_CURRENT_LIST_DIR}/../../../../cmake/pmos-toolchain.cmake")
-compile_mlir(color)
+compile_pmos(color)
