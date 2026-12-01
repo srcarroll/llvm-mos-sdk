@@ -1,10 +1,26 @@
 find_package(LLVM REQUIRED CONFIG)
+set(Python3_FIND_VIRTUALENV ONLY)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+
+execute_process(
+    COMMAND "${Python3_EXECUTABLE}" -c "import os, pmos as p; print(os.path.dirname(p.__file__))"
+    RESULT_VARIABLE PKG_MISSING
+    OUTPUT_VARIABLE PKG_DIR
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_QUIET
+)
+
+if(PKG_MISSING)
+    message(FATAL_ERROR "Package 'pmos' not found in ${Python3_EXECUTABLE}")
+endif()
+
+file(TO_CMAKE_PATH "${PKG_DIR}" PKG_DIR)
+message(STATUS "Using pmos package directory: ${PKG_DIR}")
 
 function(compile_mlir name)
     add_custom_command(
         OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${name}.mlir"
-        COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../python/pmos/pmos/scripts/compile.py"
+        COMMAND ${Python3_EXECUTABLE} "${PKG_DIR}/scripts/compile.py"
             "${CMAKE_CURRENT_SOURCE_DIR}/${name}.py"
             "${CMAKE_CURRENT_BINARY_DIR}/${name}.mlir"
         DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${name}.py"
