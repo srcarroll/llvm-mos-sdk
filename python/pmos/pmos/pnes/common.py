@@ -1,5 +1,5 @@
 from dataclasses import dataclass, field, fields
-from typing import dataclass_transform, Sequence
+from typing import dataclass_transform, get_args, Literal, Sequence, TypeAlias
 
 from mlir import ir
 from mlir.dialects import arith, scf, llvm
@@ -13,6 +13,7 @@ __all__ = [
     "create_index",
     "create_int",
     "global_array",
+    "compi",
     "add",
     "div",
     "mult",
@@ -40,13 +41,22 @@ class IfOp:
     The condition for the if is set during instantiation of the class.
     This can be set with a literal integer or a `Value` of `bool` type.
 
-    The context manager for this class is used to populate the body
-    of the then block.  Entering the context yeilds an `scf.IfOp`
-    object.
+    The blocks have their own context manager intended for generating code
+    inside of them.
+
+    TODO: This op currently does not return any values so this can only
+    be used for operations that don't create SSA values.  Support returns.
+
+    Fields:
+        `then_block` (`_Block`): The block when the condition is true.
+        `else_block` (`_Block`): The block when the condition is false.
 
     Example:
-        with IfOp(cond) as if_op:
-            tdu_load_subview(a, [iv], vrf(0))
+        if_op = IfOp(cond)
+        with if_op.then_block:
+            // some ops
+        with if_op.else_block:
+            // some other ops
     """
 
     def __init__(self, cond: ir.Value):
@@ -239,6 +249,19 @@ def global_array(
         alignment=1,
         constant=constant,
     )
+
+
+PredicateType: TypeAlias = Literal[
+    "eq", "ne ", "slt", "sle", "sgt", "sge", "ult", "ule", "ugt", "uge"
+]
+
+
+def compi(a: int | ir.Value, b: int | ir.Value, predicate: str) -> ir.Value:
+    """Integer Comparison."""
+    if predicate not in get_args(PredicateType):
+        raise ValueError(f"`predicate` should be one of {get_args(PredicateType)}")
+    predicateAttr = getattr(arith, f"CmpIPredicate").__dict__[predicate]
+    return arith.cmpi(predicateAttr, a, b)
 
 
 ##===----------------------------------------------------------------------===##

@@ -10,6 +10,7 @@ __all__ = {
     "create_index",
     "create_int",
     "global_array",
+    "cmpi",
     "add",
     "div",
     "mult",
