@@ -1,5 +1,6 @@
 from pmos import pnes, PMOSFunc
 
+# compressed rle data
 blocks = pnes.global_array(
     "blocks",
     # fmt: off
@@ -72,8 +73,10 @@ blocks = pnes.global_array(
 
 @PMOSFunc
 def main():
+    # screen off
     pnes.ppu.ppu_off()
 
+    # load the palette
     pnes.ppu.set_background_palette(
         15,
         # greys
@@ -86,18 +89,34 @@ def main():
         [9, 41, 57],
     )
 
+    # this unpacks a compressed full nametable
+    # with a start position on the BG, top left of screen
+    # nametable A
     pnes.ppu.fill_tiles_from_rle(blocks, "a", 0, 0)
 
+    # 8 bytes of 00 00 00 00
     pnes.ppu.fill_pal_pattern([0, 0, 0, 0], 8, 0, 0)
+    # 8 bytes of 01 01 01 01
     pnes.ppu.fill_pal_pattern([1, 1, 1, 1], 8, 0, 32)
+    # 8 bytes of 10 10 10 10
     pnes.ppu.fill_pal_pattern([2, 2, 2, 2], 8, 0, 64)
+    # 8 bytes of 11 11 11 11
     pnes.ppu.fill_pal_pattern([3, 3, 3, 3], 8, 0, 96)
 
-    pnes.ppu.fill_pal_pattern([0, 1, 3, 2], 1, 64, 160)
+    # push 1 byte 11 10 01 00
+    # note they go on the screen like this
+    # 00  01
+    # 10  11
+    # so the compiler interprets in the more sane order of 0, 1, 2, 3
+    # read as a 2D array in row major order
+    pnes.ppu.fill_pal_pattern([0, 1, 2, 3], 1, 64, 160)
 
+    # turn on screen
     pnes.ppu.ppu_on()
 
     with pnes.InfiniteLoopOp() as loop:
+        # infinite loop
+        # game code can go here later.
         pass
 
     return pnes.create_index(0)
