@@ -6,7 +6,8 @@ from .common import *
 __all__ = {
     "IfOp",
     "InfiniteLoop",
-    "BasicStructClass",
+    "PArray",
+    "PStruct",
     "create_index",
     "create_int",
     "global_array",

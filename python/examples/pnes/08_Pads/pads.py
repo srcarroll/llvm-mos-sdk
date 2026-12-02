@@ -23,7 +23,7 @@ blue_sprite = pnes.ppu.global_meta_sprite(
 )
 
 
-class BoxGuy(pnes.BasicStructClass):
+class BoxGuy(pnes.PStruct):
     x: int
     y: int
     width: int

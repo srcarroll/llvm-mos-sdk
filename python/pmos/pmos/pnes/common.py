@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field, fields
-from typing import dataclass_transform, get_args, Literal, Sequence, TypeAlias
+import inspect
+from typing import dataclass_transform, get_args, Literal, Optional, Sequence, TypeAlias
 
 from mlir import ir
 from mlir.dialects import arith, scf, llvm
@@ -9,7 +10,8 @@ import numpy as np
 __all__ = [
     "IfOp",
     "InfiniteLoopOp",
-    "BasicStructClass",
+    "PArray",
+    "PStruct",
     "create_index",
     "create_int",
     "global_array",
@@ -110,9 +112,206 @@ class InfiniteLoopOp:
         return self.ip.__exit__(exc_type, exc_value, traceback)
 
 
+def _get_current_module() -> ir.Operation:
+    op = ir.InsertionPoint.current.block.owner
+    while op.parent is not None:
+        if isinstance(op.opview, ir.Module):
+            return op
+        op = op.parent
+    return op
+
+
+def create_array(
+    length: int,
+    element_type: ir.Type,
+    name: str,
+    *,
+    inits: Optional[
+        Sequence[int] | Sequence[ir.Value] | Sequence["llvm.GlobalOp | PArray"]
+    ] = None,
+    is_global: bool = True,
+) -> llvm.GlobalOp | ir.Value:
+
+    array_type = ir.Type.parse(f"!llvm.array<{length} x {element_type}>")
+
+    with ir.InsertionPoint(_get_current_module().regions[0].blocks[0]):
+        global_op = llvm.mlir_global(
+            array_type,
+            name,
+            ir.Attribute.parse("#llvm.linkage<internal>"),
+            alignment=1,
+        )
+        if inits is None:
+            return global_op
+
+        if len(inits) != length:
+            raise ValueError(
+                f"number of inits must be equal to `length: got {inits} and {length} respectively"
+            )
+        if any(type(arg) != type(inits[0]) for arg in inits):
+            raise TypeError("expected all inits to be same type")
+        if isinstance(inits[0], int):
+            element_type = ir.IntegerType.get_signless(8)
+        elif isinstance(inits[0], ir.Value):
+            element_type = inits[0].type
+        elif isinstance(inits[0], llvm.GlobalOp):
+            element_type = ir.Type.parse("!llvm.ptr")
+        else:
+            raise TypeError(
+                f"expected all inits to be `int` `Value` or `llvm.GlobalOp` but got {type(inits[0])}"
+            )
+        if is_global:
+            init_block = global_op.regions[0].blocks.append()
+            with ir.InsertionPoint(init_block):
+                agg = llvm.mlir_undef(array_type)
+                for idx, arg in enumerate(inits):
+                    if isinstance(arg, llvm.GlobalOp):
+                        value = llvm.mlir_addressof(
+                            ir.Type.parse("!llvm.ptr"), arg.sym_name.value
+                        )
+                    elif isinstance(arg, int):
+                        value = llvm.mlir_constant(
+                            ir.IntegerAttr.get(ir.IntegerType.get_signless(8), arg)
+                        )
+                    else:
+                        raise TypeError(
+                            "`Value` type inits are invalid for global arrays"
+                        )
+                    agg = llvm.insertvalue(
+                        agg,
+                        value,
+                        [idx],
+                    )
+                llvm.return_(arg=agg)
+
+    if not is_global:
+        ptr_type = ir.Type.parse("!llvm.ptr")
+        pointer = llvm.mlir_addressof(ptr_type, global_op.sym_name.value)
+        for idx, arg in enumerate(inits):
+            if isinstance(arg, llvm.GlobalOp):
+                value = llvm.mlir_addressof(
+                    ir.Type.parse("!llvm.ptr"), arg.sym_name.value
+                )
+            elif isinstance(arg, int):
+                value = llvm.mlir_constant(
+                    ir.IntegerAttr.get(ir.IntegerType.get_signless(8), arg)
+                )
+            else:
+                value = arg
+
+            element_pointer = llvm.getelementptr(
+                ptr_type,
+                pointer,
+                [],
+                [idx],
+                element_type,
+                llvm.GEPNoWrapFlags.inbounds | llvm.GEPNoWrapFlags.nuw,
+            )
+            llvm.store(value, element_pointer, alignment=1)
+
+    return global_op
+
+
+class PArray:
+    """Base class for generating IR for `ArraType` globals and values.
+
+    The class constructor automatically generates IR for defining
+    the array as a `llvm.global` op and populating the initializer region.
+
+
+    Fields:
+        `array`: (`llvm.GlobalOp`): The underlying `array` as a `llvm.GlobalOp`
+        `length`: (`int`): The length of the array.
+        `element_type`: (`Type`): The element type
+
+    Methods:
+        `value`: Emits IR for getting the value SSA value of the array.
+
+        `ptr`: Emits IR for getting the pointer SSA value of the array.
+
+        `__get_item__`: Emits IR for extracting the element's value from the array.
+            ptr = addressof @name
+            element_ptr = getelementptr ptr, [0, index]
+            return load element_ptr element_ptr
+
+        `__set_item__`: Emits IR for inserting a value into an element of the array:
+            ptr = addressof @name
+            element_ptr = getelementptr ptr, [0, index]
+            store element_ptr value, element_ptr
+
+    Example:
+        ```python
+            example = pnes.ArrayClass((global_0, global_1), "some_example")
+
+            // get the SSA value for x
+            x = example[3]
+
+            // set y with some SSA value
+            example[0] = arith.constant(ir.IntegerType.get_signless(8), 1)
+        ```
+    """
+
+    array: llvm.GlobalOp
+    length: int
+    element_type: ir.Type
+
+    def __init__(
+        self,
+        length: int,
+        element_type: ir.Type,
+        name: str,
+        *,
+        inits: Optional[
+            Sequence[int] | Sequence[ir.Value] | Sequence["llvm.GlobalOp | PArray"]
+        ] = None,
+    ):
+        if inits is not None:
+            inits = [arg.array if isinstance(arg, PArray) else arg for arg in inits]
+        caller_frame = inspect.currentframe().f_back
+        self.array = create_array(
+            length,
+            element_type,
+            name,
+            inits=inits,
+            is_global=caller_frame.f_locals is caller_frame.f_globals,
+        )
+        self.length = length
+        self.element_type = element_type
+
+    def _gep(self, pos: int | ir.Value):
+        if isinstance(pos, int):
+            dynamic_indices = []
+            static_indices = [pos]
+        elif isinstance(pos, ir.Value):
+            dynamic_indices = [pos]
+            static_indices = [-2147483648]
+        return llvm.getelementptr(
+            ir.Type.parse("!llvm.ptr"),
+            self.ptr(),
+            dynamic_indices,
+            static_indices,
+            self.element_type,
+            llvm.GEPNoWrapFlags.inbounds | llvm.GEPNoWrapFlags.nuw,
+        )
+
+    def __getitem__(self, index: int | ir.Value):
+        return llvm.load(self.element_type, self._gep(index), alignment=1)
+
+    def __setitem__(self, index, value):
+        return llvm.store(value, self._gep(index), alignment=1)
+
+    def ptr(self):
+        ptr_type = ir.Type.parse("!llvm.ptr")
+        return llvm.mlir_addressof(ptr_type, self.array.sym_name.value)
+
+    def value(self):
+        pointer = self.ptr()
+        return llvm.load(self.array.global_type.value, pointer)
+
+
 @dataclass(init=False)
 @dataclass_transform(field_specifiers=(field,))
-class BasicStructClass:
+class PStruct:
     """Base class for generating IR for `StructType` structures.
 
     This base class contains the required field `name` and all child
@@ -212,12 +411,12 @@ class BasicStructClass:
             super().__setattr__(name, value)
 
 
-def create_int(val: int, width: int) -> ir.Value:
+def create_int(val: int, width: int = 8) -> ir.Value:
     return arith.constant(ir.IntegerType.get_signless(width), val)
 
 
 def create_index(index: int) -> ir.Value:
-    return arith.ConstantOp.create_index(index)
+    return arith.ConstantOp.create_index(index).result
 
 
 def global_array(
