@@ -123,11 +123,28 @@ def _get_current_module() -> ir.Operation:
 
 class PAggregate:
 
-    aggregate: llvm.GlobalOp
+    aggregate: llvm.GlobalOp | ir.Value = field(init=False, repr=False)
+    aggregate_type: ir.Type = field(init=False, repr=False)
+
+    def __init__(self, aggregate_type: ir.Type):
+        if not isinstance(aggregate_type, llvm.ArrayType | llvm.StructType):
+            raise TypeError(
+                "expected `aggregate_type` to either be `ArrayType` or `StructType`"
+            )
+        self.aggregate_type = aggregate_type
+
+    @classmethod
+    def from_ptr(cls, ptr: ir.Value, aggregate_type: ir.Type):
+        if not isinstance(ptr.type, llvm.PointerType):
+            raise TypeError("expected `ptr` value to have `llvm.ptr` type")
+        instance = cls.__new__(cls)
+        instance.aggregate = ptr
+        instance.aggregate_type = aggregate_type
+        return instance
 
     @staticmethod
     def create(
-        array_type: ir.Type,
+        aggregate_type: ir.Type,
         name: str,
         *,
         inits: Optional[
@@ -138,7 +155,7 @@ class PAggregate:
 
         with ir.InsertionPoint(_get_current_module().regions[0].blocks[0]):
             global_op = llvm.mlir_global(
-                array_type,
+                aggregate_type,
                 name,
                 ir.Attribute.parse("#llvm.linkage<internal>"),
                 alignment=1,
@@ -153,19 +170,27 @@ class PAggregate:
             elif isinstance(inits[0], ir.Value):
                 element_type = inits[0].type
             elif isinstance(inits[0], llvm.GlobalOp):
-                element_type = ir.Type.parse("!llvm.ptr")
+                element_type = llvm.PointerType.get()
             else:
                 raise TypeError(
                     f"expected all inits to be `int` `Value` or `llvm.GlobalOp` but got {type(inits[0])}"
                 )
             if is_global:
+                if isinstance(aggregate_type, llvm.ArrayType) and isinstance(
+                    inits[0], int
+                ):
+                    const_data = np.array(inits, dtype=np.int8)
+                    const_attr = ir.DenseElementsAttr.get(const_data)
+                    global_op.value = const_attr
+                    return global_op
+
                 init_block = global_op.regions[0].blocks.append()
                 with ir.InsertionPoint(init_block):
-                    agg = llvm.mlir_undef(array_type)
+                    agg = llvm.mlir_undef(aggregate_type)
                     for idx, arg in enumerate(inits):
                         if isinstance(arg, llvm.GlobalOp):
                             value = llvm.mlir_addressof(
-                                ir.Type.parse("!llvm.ptr"), arg.sym_name.value
+                                llvm.PointerType.get(), arg.sym_name.value
                             )
                         elif isinstance(arg, int):
                             value = llvm.mlir_constant(
@@ -183,71 +208,66 @@ class PAggregate:
                     llvm.return_(arg=agg)
 
         if not is_global:
-            ptr_type = ir.Type.parse("!llvm.ptr")
+            ptr_type = llvm.PointerType.get()
             pointer = llvm.mlir_addressof(ptr_type, global_op.sym_name.value)
             for idx, arg in enumerate(inits):
                 if isinstance(arg, llvm.GlobalOp):
                     value = llvm.mlir_addressof(
-                        ir.Type.parse("!llvm.ptr"), arg.sym_name.value
+                        llvm.PointerType.get(), arg.sym_name.value
                     )
-                    element_type = arg.global_type
                 elif isinstance(arg, int):
-                    element_type = ir.IntegerType.get_signless(8)
                     value = llvm.mlir_constant(ir.IntegerAttr.get(element_type, arg))
                 else:
                     value = arg
-                    element_type = arg.type
 
                 element_pointer = llvm.getelementptr(
                     ptr_type,
                     pointer,
                     [],
-                    [idx],
-                    element_type,
+                    [0, idx],
+                    aggregate_type,
                     llvm.GEPNoWrapFlags.inbounds | llvm.GEPNoWrapFlags.nuw,
                 )
                 llvm.store(value, element_pointer, alignment=1)
 
         return global_op
 
-
-    def _gep(self, pos: int | ir.Value, element_type: ir.Type):
+    def _gep(self, pos: int | ir.Value):
         if isinstance(pos, int):
             dynamic_indices = []
-            static_indices = [pos]
+            static_indices = [0, pos]
         elif isinstance(pos, ir.Value):
             dynamic_indices = [pos]
-            static_indices = [-2147483648]
+            static_indices = [0, -2147483648]
         return llvm.getelementptr(
-            ir.Type.parse("!llvm.ptr"),
+            llvm.PointerType.get(),
             self.ptr(),
             dynamic_indices,
             static_indices,
-            element_type,
+            self.aggregate_type,
             llvm.GEPNoWrapFlags.inbounds | llvm.GEPNoWrapFlags.nuw,
         )
 
-    def _load_element(self, pos: int | ir.Value, element_type: ir.Type):
-        return llvm.load(element_type, self._gep(pos, element_type), alignment=1)
+    def _load_element(self, pos: int | ir.Value):
+        try:
+            element_type = self.aggregate_type.body[pos]
+        except:
+            element_type = self.aggregate_type.element_type
+        return llvm.load(element_type, self._gep(pos), alignment=1)
 
-    def _store_element(
-        self, value: ir.Value, pos: int | ir.Value, element_type: ir.Type
-    ):
-        llvm.store(value, self._gep(pos, element_type), alignment=1)
-
-    def __getitem__(self, index: int | ir.Value):
-        return llvm.load(self.element_type, self._gep(index), alignment=1)
-
-    def __setitem__(self, index, value):
-        return llvm.store(value, self._gep(index), alignment=1)
+    def _store_element(self, value: ir.Value, pos: int | ir.Value):
+        llvm.store(value, self._gep(pos), alignment=1)
 
     def ptr(self):
-        ptr_type = ir.Type.parse("!llvm.ptr")
-        return llvm.mlir_addressof(ptr_type, self.aggregate.sym_name.value)
+        if isinstance(self.aggregate, llvm.GlobalOp):
+            ptr_type = llvm.PointerType.get()
+            return llvm.mlir_addressof(ptr_type, self.aggregate.sym_name.value)
+        else:
+            return self.aggregate
 
     def value(self):
         pointer = self.ptr()
-        return llvm.load(self.aggregate.global_type.value, pointer)
+        return llvm.load(self.aggregate_type, pointer)
 
 
 class PArray(PAggregate):
@@ -309,7 +329,7 @@ class PArray(PAggregate):
                 )
             inits = [arg.aggregate if isinstance(arg, PArray) else arg for arg in inits]
         caller_frame = inspect.currentframe().f_back
-        array_type = ir.Type.parse(f"!llvm.array<{length} x {element_type}>")
+        array_type = llvm.ArrayType.get(element_type, length)
         self.aggregate = PAggregate.create(
             array_type,
             name,
@@ -318,12 +338,17 @@ class PArray(PAggregate):
         )
         self.length = length
         self.element_type = element_type
+        super().__init__(array_type)
 
     def __getitem__(self, index: int | ir.Value):
-        return self._load_element(index, self.element_type)
+        return self._load_element(index)
 
     def __setitem__(self, index: int | ir.Value, value: ir.Value):
         self._store_element(value, index)
+
+    @classmethod
+    def from_ptr(cls, ptr: ir.Value, length: int, element_type: ir.Type):
+        return super().from_ptr(ptr, llvm.ArrayType.get(element_type, length))
 
 
 @dataclass(init=False)
@@ -377,10 +402,10 @@ class PStruct(PAggregate):
         dataclass(cls, init=False)
         pos_names = [f.name for f in fields(cls) if f.init and not f.kw_only]
         cls._pos_fields = {name: idx for idx, name in enumerate(pos_names)}
+        i8 = ir.IntegerType.get_signless(8)
+        cls.element_types = [i8] * len(pos_names)
 
     def __init__(self, *args, name):
-        i8 = ir.IntegerType.get_signless(8)
-        self.element_types = [i8] * len(self._pos_fields)
         struct_type = llvm.StructType.get_identified(f"{self.__class__.__name__}")
         struct_type.set_body(self.element_types, packed=False)
         caller_frame = inspect.currentframe().f_back
@@ -390,20 +415,27 @@ class PStruct(PAggregate):
             inits=args,
             is_global=caller_frame.f_locals is caller_frame.f_globals,
         )
+        super().__init__(struct_type)
 
     def __getattr__(self, name):
         pos = self._pos_fields.get(name)
         if pos is not None:
-            return self._load_element(pos, self.element_types[pos])
+            return self._load_element(pos)
         else:
             return super().__getattribute__(name)
 
     def __setattr__(self, name, value):
         pos = self._pos_fields.get(name)
         if pos is not None:
-            self._store_element(value, pos, self.element_types[pos])
+            self._store_element(value, pos)
         else:
             super().__setattr__(name, value)
+
+    @classmethod
+    def from_ptr(cls, ptr: ir.Value):
+        struct_type = llvm.StructType.get_identified(f"{cls.__name__}")
+        struct_type.set_body(cls.element_types, packed=False)
+        return super().from_ptr(ptr, struct_type)
 
 
 def create_int(val: int, width: int = 8) -> ir.Value:
@@ -436,7 +468,7 @@ def global_array(
         else:
             raise ValueError("expected `array` to consist of `str` or `int` elements")
     return llvm.mlir_global(
-        ir.Type.parse(f"!llvm.array<{len(array)} x i8>"),
+        llvm.ArrayType.get(ir.IntegerType.get_signless(8), len(array)),
         name,
         linkage=ir.Attribute.parse("#llvm.linkage<internal>"),
         value=value,
