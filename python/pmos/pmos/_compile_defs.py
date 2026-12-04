@@ -3,6 +3,8 @@ import inspect
 from typing import Annotated, TypeAlias, get_args, get_origin
 
 from mlir.dialects import func
+from mlir.extras.ast.canonicalize import canonicalize
+from mlir.extras.dialects import arith, scf
 from mlir import ir
 
 __all__ = ["i8", "i16", "ptr", "PMOSFunc"]
@@ -45,7 +47,12 @@ class PMOSFunc:
                 input_types.append(_get_type(param.annotation))
 
         self.name = function.__name__
-        self.func = func.FuncOp.from_py_func(*input_types)(function)
+        self.func = func.FuncOp.from_py_func(*input_types)(
+            canonicalize(using=(arith.canonicalizer, scf.canonicalizer))(function)
+        )
+        self.func.func_op.attributes["llvm.passthrough"] = ir.ArrayAttr.get(
+            [ir.StringAttr.get("nounwind")]
+        )
 
     def __call__(self, *args, **kwargs):
         return self.func(*args, **kwargs)

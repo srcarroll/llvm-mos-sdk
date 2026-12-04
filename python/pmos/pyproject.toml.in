@@ -17,6 +17,7 @@ classifiers = [
 ]
 dependencies = [
     "mlir",
+    "eudsl-python-extras @ https://github.com/llvm/eudsl/archive/0f1650f.tar.gz#subdirectory=projects/eudsl-python-extras",
     "numpy"
 ]
 

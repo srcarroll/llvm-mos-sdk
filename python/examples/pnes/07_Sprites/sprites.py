@@ -84,7 +84,7 @@ def main():
         pnes.ppu.oam_clear()
 
         # increment Y by loop count (starting at zero)
-        y_pos = pnes.add(init_y_pos, loop.iteration)
+        y_pos = init_y_pos + loop.iteration
 
         # push a single sprite
         pnes.ppu.set_meta_sprite_at(sprite, 136, y_pos)

@@ -24,10 +24,13 @@ add_custom_command(
 )
 
 add_custom_target(pmos_wheel
-    COMMAND ${Python3_EXECUTABLE} -m pip wheel 
-        --no-deps
-        --wheel-dir ${CMAKE_CURRENT_BINARY_DIR}/pmos_wheel
-        ${CMAKE_CURRENT_BINARY_DIR}
+    COMMAND 
+        "EUDSL_PYTHON_EXTRAS_HOST_PACKAGE_PREFIX=${LLVM_MOS_MLIR_PACKAGES_DIR}"
+        ${Python3_EXECUTABLE} -m pip wheel 
+            --no-deps
+            --config-settings="EUDSL_PYTHON_EXTRAS_HOST_PACKAGE_PREFIX=jaxlib.mlir"
+            --wheel-dir ${CMAKE_CURRENT_BINARY_DIR}/pmos_wheel
+            ${CMAKE_CURRENT_BINARY_DIR}
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
     DEPENDS 
         "${CMAKE_CURRENT_BINARY_DIR}/mlir"

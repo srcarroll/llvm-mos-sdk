@@ -7,6 +7,8 @@ from mlir.dialects import arith, scf, llvm
 
 import numpy as np
 
+from .._compile_defs import _get_type
+
 __all__ = [
     "IfOp",
     "InfiniteLoopOp",
@@ -193,8 +195,13 @@ class PAggregate:
                                 llvm.PointerType.get(), arg.sym_name.value
                             )
                         elif isinstance(arg, int):
+                            element_type = (
+                                aggregate_type.element_type
+                                if isinstance(aggregate_type, llvm.ArrayType)
+                                else aggregate_type.body[idx]
+                            )
                             value = llvm.mlir_constant(
-                                ir.IntegerAttr.get(ir.IntegerType.get_signless(8), arg)
+                                ir.IntegerAttr.get(element_type, arg)
                             )
                         else:
                             raise TypeError(
@@ -396,18 +403,22 @@ class PStruct(PAggregate):
     struct: llvm.GlobalOp = field(init=False, repr=False)
     element_types: Sequence[ir.Type] = field(init=False, repr=False)
     _pos_fields: dict[str, int] = field(default_factory=dict, init=False, repr=False)
+    _type_fields: dict[str, ir.Type] = field(
+        default_factory=dict, init=False, repr=False
+    )
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
         dataclass(cls, init=False)
         pos_names = [f.name for f in fields(cls) if f.init and not f.kw_only]
         cls._pos_fields = {name: idx for idx, name in enumerate(pos_names)}
-        i8 = ir.IntegerType.get_signless(8)
-        cls.element_types = [i8] * len(pos_names)
+        cls._type_fields = {
+            f.name: _get_type(f.type) for f in fields(cls) if f.init and not f.kw_only
+        }
 
     def __init__(self, *args, name):
         struct_type = llvm.StructType.get_identified(f"{self.__class__.__name__}")
-        struct_type.set_body(self.element_types, packed=False)
+        struct_type.set_body(list(self._type_fields.values()), packed=False)
         caller_frame = inspect.currentframe().f_back
         self.aggregate = PAggregate.create(
             struct_type,
@@ -434,7 +445,7 @@ class PStruct(PAggregate):
     @classmethod
     def from_ptr(cls, ptr: ir.Value):
         struct_type = llvm.StructType.get_identified(f"{cls.__name__}")
-        struct_type.set_body(cls.element_types, packed=False)
+        struct_type.set_body(list(cls._type_fields.values()), packed=False)
         return super().from_ptr(ptr, struct_type)
 
 
