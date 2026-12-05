@@ -6,17 +6,6 @@ from .common import *
 __all__ = {
     "IfOp",
     "InfiniteLoop",
-    "PArray",
-    "PStruct",
     "create_index",
     "create_int",
-    "global_array",
-    "cmpi",
-    "add",
-    "div",
-    "mult",
-    "sub",
-    "apu",
-    "pad",
-    "ppu",
 }

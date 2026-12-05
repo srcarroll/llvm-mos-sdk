@@ -1,11 +1,15 @@
+import functools
+import inspect
 from collections.abc import Callable
 import inspect
-from typing import Annotated, TypeAlias, get_args, get_origin
+from typing import Annotated, TypeAlias
 
 from mlir.dialects import func
 from mlir.extras.ast.canonicalize import canonicalize
 from mlir.extras.dialects import arith, scf
 from mlir import ir
+
+from .structures import _get_type, PAggregate
 
 __all__ = ["i8", "i16", "ptr", "PMOSFunc"]
 
@@ -15,21 +19,20 @@ i16: TypeAlias = Annotated[ir.IntegerType, "i16"]
 ptr: TypeAlias = Annotated[ir.IntegerType, "!llvm.ptr"]
 
 
-def _get_type(annotated):
-    if isinstance(annotated, ir.Type):
-        ty = annotated
-    elif get_origin(annotated) is Annotated:
-        annotation_args = get_args(annotated)
-        if len(annotation_args) != 2 or not issubclass(annotation_args[0], ir.Type):
-            raise TypeError(
-                "expected all positional arguments to be annotated with a subclass of `Type`"
-            )
-        ty = ir.Type.parse(annotation_args[1])
-    else:
-        raise TypeError(
-            "expected all positional arguments to be annotated with a subclass of `Type`"
-        )
-    return ty
+def _convert_ret(ret):
+    items = (
+        ret if isinstance(ret, (tuple, list)) else ([ret] if ret is not None else [])
+    )
+    converted = []
+
+    for item in items:
+        if isinstance(item, PAggregate):
+            converted.append(item.value())
+        else:
+            converted.append(item)
+    if not converted:
+        return None
+    return converted[0] if len(converted) == 1 else converted
 
 
 class PMOSFunc:
@@ -47,12 +50,52 @@ class PMOSFunc:
                 input_types.append(_get_type(param.annotation))
 
         self.name = function.__name__
-        self.func = func.FuncOp.from_py_func(*input_types)(
-            canonicalize(using=(arith.canonicalizer, scf.canonicalizer))(function)
+        canon_fn = canonicalize(using=(arith.canonicalizer, scf.canonicalizer))(
+            function
         )
+
+        self.py_ret_types = []
+
+        @functools.wraps(canon_fn)
+        def wrapped(*args, **kwargs):
+            ret_vals = canon_fn(*args, **kwargs)
+            if ret_vals is not None:
+                if not isinstance(ret_vals, (tuple, list, ir.OpResultList)):
+                    self.py_ret_types = [type(ret_vals)]
+                else:
+                    self.py_ret_types = [type(ret_val) for ret_val in ret_vals]
+
+            return _convert_ret(ret_vals)
+
+        self.func = func.FuncOp.from_py_func(*input_types)(wrapped)
+
         self.func.func_op.attributes["llvm.passthrough"] = ir.ArrayAttr.get(
             [ir.StringAttr.get("nounwind")]
         )
 
     def __call__(self, *args, **kwargs):
-        return self.func(*args, **kwargs)
+        ret_vals = self.func(*args, **kwargs)
+
+        if isinstance(ret_vals, ir.OpResult):
+            if len(self.py_ret_types) != 1:
+                raise RuntimeError(
+                    "expect `len(self.py_ret_types) == 1` when `ret_vals` is `OpResult`"
+                )
+            ret_vals = [ret_vals]
+        elif len(ret_vals) != len(self.py_ret_types):
+            raise RuntimeError(
+                "expect same number of `ret_vals` as `self.py_ret_types`"
+            )
+
+        new_ret_vals = []
+        for ret_val, cls in zip(ret_vals, self.py_ret_types):
+            if issubclass(cls, PAggregate):
+                new_ret_vals.append(cls.from_value(ret_val))
+            else:
+                new_ret_vals.append(ret_val)
+        if len(new_ret_vals) == 0:
+            return None
+        elif len(new_ret_vals) == 1:
+            return new_ret_vals[0]
+
+        return new_ret_vals

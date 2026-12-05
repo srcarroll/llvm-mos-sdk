@@ -1,4 +1,4 @@
-from pmos import pnes, PMOSFunc, i8
+from pmos import pnes, PMOSFunc, i8, structures
 
 yellow_sprite = pnes.ppu.global_meta_sprite(
     "yellow_sprite",
@@ -23,7 +23,7 @@ blue_sprite = pnes.ppu.global_meta_sprite(
 )
 
 
-class BoxGuy(pnes.PStruct):
+class BoxGuy(structures.PStruct):
     x: i8
     y: i8
     width: i8
