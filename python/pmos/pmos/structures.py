@@ -10,7 +10,7 @@ from typing import (
 )
 
 from mlir import ir
-from mlir.dialects import llvm
+from mlir.dialects import arith, llvm
 
 import numpy as np
 
@@ -179,6 +179,16 @@ class PAggregate:
             dynamic_indices = []
             static_indices = [0, pos]
         elif isinstance(pos, ir.Value):
+            if isinstance(pos.type, ir.IndexType):
+                #TODO Is unsigned cast always right?
+                pos = arith.index_castui(ir.IntegerType.get_signless(16), pos)
+            elif isinstance(pos.type, ir.IntegerType):
+                #TODO Do we necessarily need to extend to 16-bit?
+                pos = llvm.zext(ir.IntegerType.get_signless(16), pos)
+            else:
+                raise TypeError(
+                    "expected `pos` `Value` to be `IndexType` or `IntegerType"
+                )
             dynamic_indices = [pos]
             static_indices = [0, -2147483648]
         return llvm.getelementptr(
