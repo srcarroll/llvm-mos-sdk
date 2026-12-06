@@ -6,7 +6,7 @@ from typing import Annotated, TypeAlias
 
 from mlir.dialects import func
 from mlir.extras.ast.canonicalize import canonicalize
-from mlir.extras.dialects import arith, scf
+from mlir.extras.dialects import arith, func, scf
 from mlir import ir
 
 from .structures import _get_type, PAggregate
@@ -67,16 +67,26 @@ class PMOSFunc:
 
             return _convert_ret(ret_vals)
 
-        self.func = func.FuncOp.from_py_func(*input_types)(wrapped)
-
-        self.func.func_op.attributes["llvm.passthrough"] = ir.ArrayAttr.get(
-            [ir.StringAttr.get("nounwind")]
-        )
+        func_attrs = {
+            "llvm.passthrough": ir.ArrayAttr.get([ir.StringAttr.get("nounwind")])
+        }
+        self.func = func.func(emit=True, func_attrs=func_attrs)(wrapped)
 
     def __call__(self, *args, **kwargs):
         ret_vals = self.func(*args, **kwargs)
 
-        if isinstance(ret_vals, ir.OpResult):
+        if (
+            isinstance(ret_vals, ir.Operation)
+            and isinstance(ret_vals.opview, func.CallOp)
+            and len(ret_vals.results) == 0
+        ):
+            if len(self.py_ret_types) != 0:
+                raise RuntimeError(
+                    "expect `len(self.py_ret_types) == 0` when `ret_vals` is `CallOp`"
+                )
+            ret_vals = []
+
+        elif isinstance(ret_vals, ir.OpResult):
             if len(self.py_ret_types) != 1:
                 raise RuntimeError(
                     "expect `len(self.py_ret_types) == 1` when `ret_vals` is `OpResult`"

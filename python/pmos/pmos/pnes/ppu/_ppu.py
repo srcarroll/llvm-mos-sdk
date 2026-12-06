@@ -3,6 +3,7 @@ from typing import Literal, NamedTuple, Optional, Sequence
 from mlir import ir
 from mlir.dialects import anes, llvm
 
+from ...structures import PArray
 from .._helpers import (
     _cast_or_get_value_of_int_type,
     _check_or_get_i8_value,
@@ -51,7 +52,9 @@ def meta_sprite_type(num_rows: int, num_cols: int) -> ir.Type:
     return ir.Type.parse(f"!anes.meta_sprite_handle<{num_rows}, {num_cols}>")
 
 
-def meta_sprite_attr(sprite_data: Sequence[Sequence[SpriteData | None]]) -> ir.Attribute:
+def meta_sprite_attr(
+    sprite_data: Sequence[Sequence[SpriteData | None]],
+) -> ir.Attribute:
     """Create `MetaSprite` attribute from a 2D array of `SpriteData`.
 
     Args:
@@ -119,7 +122,7 @@ def fill_pal_pattern(
 
 
 def fill_tiles_from_rle(
-    source: llvm.GlobalOp | ir.Value,
+    source: PArray,
     nametable: Literal["a", "b", "c", "d"],
     x: int | ir.Value,
     y: int | ir.Value,
@@ -127,18 +130,16 @@ def fill_tiles_from_rle(
     """Fill tiles on the screen from a compressed rle format.
 
     Args:
-        `source` (`llvm.GlobalOp | Value`): The rle data pointer.
+        `source` (`Parray`): The rle array.
         `nametable` (`Literal["a", "b", "c", "d"]`): Which nametable to fill.
         `x` (`int | Value`): The starting `x` coordinate (in units of pixels).
         `y` (`int | Value`): The starting `y` coordinate (in units of pixels).
 
     """
-    if isinstance(source, llvm.GlobalOp):
-        source = llvm.mlir_addressof(ir.Type.parse("!llvm.ptr"), source.sym_name.value)
-    elif isinstance(source, ir.Value):
-        raise TypeError("`Value` type not yet supported")
+    if isinstance(source, PArray):
+        source = source.ptr()
     else:
-        raise TypeError("expected `llvm.GlobalOp` or `Value` type")
+        raise TypeError(f"expected `PArray` type but got {type(source)}")
     if nametable not in ["a", "b", "c", "d"]:
         raise ValueError("expected nametable to be either: a, b, c, or d")
 

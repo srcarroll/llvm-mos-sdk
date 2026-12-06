@@ -46,6 +46,7 @@ def _get_type(annotated):
     return ty
 
 
+# TODO: Maybe this should inherit from Value similar to ArithValue from eudsl?
 class PAggregate:
 
     aggregate: llvm.GlobalOp | ir.Value = field(init=False, repr=False)
